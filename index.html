@@ -4873,5 +4873,58 @@ body::before {
   }
 })();
 </script>
+
+<style id="aw-premium-4">
+/* =====================================================================
+   LAYER 4 — Luxury Tactile Motion & Card Depth
+   ===================================================================== */
+.pdf-kpi-card, .lb-card, .chart-container, .dkb-strip-card, .weekly-report-card, .ad-stat {
+  transition: transform .36s var(--ease), box-shadow .36s var(--ease), border-color .3s ease;
+  will-change: transform;
+}
+.pdf-kpi-card:hover, .lb-card:hover {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px);
+}
+.hero-chips .hchip {
+  transition: transform .28s var(--spring), border-color .25s ease, background .25s ease;
+}
+.hero-chips .hchip:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+.nav-item {
+  transition: background .22s ease, color .22s ease, transform .25s var(--ease);
+}
+.nav-item:active {
+  transform: scale(0.98);
+}
+@media (max-width: 820px), (hover: none), (prefers-reduced-motion: reduce) {
+  .pdf-kpi-card:hover, .lb-card:hover {
+    transform: translateY(-2px);
+  }
+}
+</style>
+<script>
+(function () {
+  'use strict';
+  if (window.matchMedia && (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !window.matchMedia('(hover: hover) and (pointer: fine)').matches)) return;
+  document.addEventListener('pointermove', function (e) {
+    var card = e.target.closest('.pdf-kpi-card, .lb-card');
+    if (!card) return;
+    var r = card.getBoundingClientRect();
+    var px = (e.clientX - r.left) / Math.max(r.width, 1) - 0.5;
+    var py = (e.clientY - r.top) / Math.max(r.height, 1) - 0.5;
+    card.style.setProperty('--rx', (-py * 4.5).toFixed(2) + 'deg');
+    card.style.setProperty('--ry', (px * 5.5).toFixed(2) + 'deg');
+  }, { passive: true });
+  document.addEventListener('pointerleave', function (e) {
+    var card = e.target.closest && e.target.closest('.pdf-kpi-card, .lb-card');
+    if (!card) return;
+    card.style.setProperty('--rx', '0deg');
+    card.style.setProperty('--ry', '0deg');
+  }, true);
+})();
+</script>
+
 </body>
 </html>
