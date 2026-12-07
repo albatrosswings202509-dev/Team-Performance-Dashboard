@@ -636,6 +636,9 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.pdf-watermark, .pdf-brand-footer { display: none !important; }
+
 </style>
 </head>
 <body>
@@ -2746,17 +2749,40 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
     const scorecardInner = `
       <div class="pdf-card-wrapper" id="pdfCardTarget">
         <img class="pdf-watermark aw-logo-img" alt="" aria-hidden="true">
-        <div class="pdf-header-bar">
-          <div class="hdr-row">
-            <img class="pdf-brand-header-logo aw-logo-img" alt="Albatross Wings">
-            <div class="avatar">${String(agent.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('')}</div>
-            <div class="hdr-text">
-              <div class="pdf-agent-name">${agent.name}</div>
-              <div class="pdf-agent-sub">VDI ID: ${agent.vdiId || 'N/A'} | ID: ${agent.id || 'N/A'} | Supervisor: ${agent.supervisor || 'N/A'} | Tenure: ${agent.tenure || 'N/A'}</div>
+        <div class="pdf-header-bar" style="border:1px solid rgba(245,158,11,0.32); box-shadow:0 12px 28px -12px rgba(15,41,66,0.28);">
+          <div class="hdr-row" style="justify-content:space-between;">
+            <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+              <img class="pdf-brand-header-logo aw-logo-img" alt="Albatross Wings">
+              <div class="avatar">${String(agent.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('')}</div>
+              <div class="hdr-text">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span class="pdf-agent-name">${agent.name}</span>
+                  <span style="font-size:10.5px; font-weight:800; padding:3px 10px; border-radius:999px; background:rgba(245,158,11,0.20); color:#FDE68A; border:1px solid rgba(245,158,11,0.45);">${escHtml(agent.skill || 'Mass')} · ${escHtml(agent.tenure || 'Regular')}</span>
+                </div>
+                <div class="pdf-agent-sub" style="margin-top:4px;">VDI: <strong>${escHtml(agent.vdiId || 'N/A')}</strong> · ID: <strong>${escHtml(agent.id || 'N/A')}</strong> · TL: <strong>${escHtml(agent.supervisor || 'N/A')}</strong></div>
+              </div>
             </div>
             <div class="pdf-brand-stamp">
               <span class="stamp-org">Albatross Wings</span>
-              <span class="stamp-date">Report · ${reportDateStr}</span>
+              <span class="stamp-date">Scorecard · ${reportDateStr}</span>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; margin-top:16px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.12);">
+            <div style="background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:10px;">
+              <div style="font-size:9.5px; text-transform:uppercase; letter-spacing:.08em; color:#CBD5E1;">KPI Score</div>
+              <div style="font-size:15px; font-weight:800; color:#FDE68A; margin-top:2px;">${finalDisplayScore} / 4.00</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:10px;">
+              <div style="font-size:9.5px; text-transform:uppercase; letter-spacing:.08em; color:#CBD5E1;">Predicted Bucket</div>
+              <div style="font-size:15px; font-weight:800; color:#38BDF8; margin-top:2px;">Bucket ${escHtml(agent.bucket || 'D')}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:10px;">
+              <div style="font-size:9.5px; text-transform:uppercase; letter-spacing:.08em; color:#CBD5E1;">Bonus / Penalty</div>
+              <div style="font-size:15px; font-weight:800; color:#34D399; margin-top:2px;">${agent.totalBonusPenaltyPct !== undefined ? (parseFloat(agent.totalBonusPenalty) > 0 ? '+' : '') + agent.totalBonusPenaltyPct : '0%'}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:10px;">
+              <div style="font-size:9.5px; text-transform:uppercase; letter-spacing:.08em; color:#CBD5E1;">Audit Status</div>
+              <div style="font-size:15px; font-weight:800; color:#FFFFFF; margin-top:2px;">${agent.totalAudits || 0} Calls (${agent.failCount || 0} CE)</div>
             </div>
           </div>
         </div>
@@ -4641,6 +4667,7 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
       window.awToast(title + ': ' + body, 'bi-bell-fill', 4200);
     }
   };
+
   document.addEventListener('click', function (e) {
     const wrap = document.getElementById('notifWrap');
     const menu = document.getElementById('notifMenu');
@@ -4648,14 +4675,17 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
       menu.classList.remove('open');
     }
   });
+
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       const menu = document.getElementById('notifMenu');
       if (menu) menu.classList.remove('open');
     }
   });
+
   window.addEventListener('DOMContentLoaded', renderNotifFeed);
 })();
 </script>
+
 </body>
 </html>
