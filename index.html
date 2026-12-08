@@ -2461,23 +2461,138 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
 
     if (tab === 'Audit Details') {
       const partyFilter = (document.getElementById('auditPartyFilter')?.value || '').toLowerCase();
-      const allCalls = appData.sheets['Audited Call Details'] || []; const activeAgents = appData.sheets['Alignment'] || [];
-      const filteredAudits = allCalls.filter(c => !partyFilter || String(c.auditParty || '').toLowerCase().includes(partyFilter));
-      let auditDetailsList = []; let failCountAgent = 0, failFreeCountAgent = 0, empathyMetCount = 0, empathyBelowTargetAgent = 0;
-      activeAgents.filter(matchesTenure).forEach(agent => {
-        const vdi = String(agent['VDI ID'] || '').trim().toLowerCase(); const name = String(agent['Name'] || '').trim().toLowerCase();
-        const agentAudits = filteredAudits.filter(r => (vdi && String(r.vdiId||'').toLowerCase()===vdi) || (name && String(r.agentName||'').toLowerCase()===name));
-        const totalAudits = agentAudits.length; const passes = agentAudits.filter(r => String(r.result||'').toLowerCase() === 'pass').length; const fails = agentAudits.filter(r => String(r.result||'').toLowerCase() === 'fail').length;
-        const ceFails = agentAudits.filter(r => { const ceVal = String(r.criticalError||'').toLowerCase(); return ceVal === '1' || ceVal === 'yes' || ceVal === 'true' || ceVal.includes('fail'); }).length;
-        const cePercent = totalAudits > 0 ? ((ceFails / totalAudits) * 100).toFixed(1) + '%' : '0.0%';
-        let empPassSum = 0, empFailSum = 0; agentAudits.forEach(call => { empPassSum += parseInt(call.empPass || 0) || 0; empFailSum += parseInt(call.empFail || 0) || 0; });
-        const empTotal = empPassSum + empFailSum; const empPercentVal = empTotal > 0 ? (empPassSum / empTotal) * 100 : 0;
-        if (totalAudits > 0) { if (fails === 0) failFreeCountAgent++; else failCountAgent++; if (empPercentVal >= 87.50) empathyMetCount++; else empathyBelowTargetAgent++; }
-        auditDetailsList.push({ agentName: agent['Name'], totalAudits: totalAudits, totalPass: passes, totalFail: fails, cePercent: cePercent, empathyPass: empPassSum, empathyFail: empFailSum, empathyPassPercent: empTotal > 0 ? empPercentVal.toFixed(1) + '%' : '0.0%' });
+      const allCalls = (appData.sheets && (appData.sheets['Audited Call Details'] || appData.sheets['IB agent wise'])) || [];
+      const activeAgents = (appData.sheets && appData.sheets['Alignment']) || [];
+      const filteredAudits = allCalls.filter(c => {
+        const pVal = String(c.auditParty || c['Audit Party'] || c.form || c['Form'] || '').toLowerCase();
+        return !partyFilter || pVal.includes(partyFilter);
       });
-      const tot = activeAgents.length;
-      document.getElementById('auditSummaryKpis').innerHTML = `${renderCardHtml("Fail Free", `${failFreeCountAgent} / ${tot}`, "100% Pass Agents", "Count", "delivered", "Pass", "text-success", (failFreeCountAgent/tot)*100)}${renderCardHtml("Fail Found", `${failCountAgent} / ${tot}`, "Agents with Fails", "Count", "missed", "Fail", "text-danger", (failCountAgent/tot)*100)}${renderCardHtml("Empathy Met", `${empathyMetCount} / ${tot}`, "Target >= 87.5%", "Count", "delivered", "Good", "text-success", (empathyMetCount/tot)*100)}${renderCardHtml("Empathy Below", `${empathyBelowTargetAgent} / ${tot}`, "Target < 87.5%", "Count", "warn", "Warning", "text-warning", (empathyBelowTargetAgent/tot)*100)}`;
-      document.getElementById('auditDetailsTable').innerHTML = auditDetailsList.map(a => { const ceNum = parseFloat(String(a.cePercent).replace('%', '')); return `<tr><td class="fw-bold text-start">${a.agentName}</td><td class="num">${a.totalAudits}</td><td class="num text-success">${a.totalPass}</td><td class="num text-danger">${a.totalFail}</td><td class="num ${isNaN(ceNum) || ceNum === 0 ? 'text-success' : 'text-danger'} fw-bold">${a.cePercent}</td><td class="num text-primary">${a.empathyPass}</td><td class="num text-danger">${a.empathyFail}</td><td class="num ${parseFloat(a.empathyPassPercent) >= 87.5 ? 'text-success' : 'text-danger'} fw-bold">${a.empathyPassPercent}</td></tr>`; }).join('');
+
+      const normMatch = s => String(s || '').replace(/\u00A0/g, ' ').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const parseIntSafe = v => {
+        if (v === null || v === undefined || v === '') return 0;
+        if (typeof v === 'number') return isNaN(v) ? 0 : Math.round(v);
+        const m = String(v).replace(/,/g, '').match(/-?[0-9]+/);
+        return m ? parseInt(m[0], 10) : 0;
+      };
+
+      const filteredAgents = activeAgents.filter(matchesTenure);
+      const rosterSource = filteredAgents.length > 0 ? filteredAgents : activeAgents;
+
+      let auditDetailsList = [];
+      let failCountAgent = 0, failFreeCountAgent = 0, empathyMetCount = 0, empathyBelowTargetAgent = 0;
+      const matchedCallKeys = new Set();
+
+      rosterSource.forEach((agent, idx) => {
+        const displayName = String(agent['Name'] || agent['Agent Name'] || agent.name || '').trim() || 'Unknown Agent';
+        const vdi = normMatch(agent['VDI ID'] || agent['Agent'] || agent['VDI'] || agent.vdiId);
+        const name = normMatch(displayName);
+        const empId = normMatch(agent['ID'] || agent['EID'] || agent['Employee ID'] || agent.id);
+
+        const agentAudits = filteredAudits.filter((r, rIdx) => {
+          const rv = normMatch(r.vdiId || r['VDI ID'] || r['Evaluatee NT Login'] || r.ntLogin);
+          const rn = normMatch(r.agentName || r['Agent Name'] || r['Evaluatee Name'] || r.name);
+          const ri = normMatch(r.id || r.agentId || r['ID'] || r['EID'] || r['Evaluatee ID']);
+          const hit = (empId && ri && empId === ri) ||
+                      (vdi && rv && vdi === rv) ||
+                      (name && rn && (rn === name || rn.includes(name) || name.includes(rn)));
+          if (hit) matchedCallKeys.add(r.id || r.callId || (rIdx + '_' + (r.ani || '') + '_' + (r.contactDate || '')));
+          return hit;
+        });
+
+        const totalAudits = agentAudits.length;
+        const passes = agentAudits.filter(r => {
+          const resTxt = String(r.result || r['Pass or Fail'] || r['Result'] || '').trim().toLowerCase();
+          return resTxt === 'pass' || resTxt.startsWith('pass') || resTxt === '1' || resTxt === 'true';
+        }).length;
+        const fails = agentAudits.filter(r => {
+          const resTxt = String(r.result || r['Pass or Fail'] || r['Result'] || '').trim().toLowerCase();
+          return resTxt === 'fail' || resTxt.startsWith('fail');
+        }).length;
+
+        const ceFails = agentAudits.filter(r => {
+          const ceVal = String(r.criticalError || r['Critical Error'] || r['Fatal (Agent)'] || r.ce || '').trim().toLowerCase();
+          return ceVal === '1' || ceVal === 'yes' || ceVal === 'true' || ceVal.includes('fail');
+        }).length;
+        const cePercent = totalAudits > 0 ? ((ceFails / totalAudits) * 100).toFixed(1) + '%' : '0.0%';
+
+        let empPassSum = 0, empFailSum = 0;
+        agentAudits.forEach(call => {
+          empPassSum += parseIntSafe(call.empPass !== undefined ? call.empPass : call['Total Emp Parameter Pass Count']);
+          empFailSum += parseIntSafe(call.empFail !== undefined ? call.empFail : call['Total Emp Parameter Fail Count']);
+        });
+        const empTotal = empPassSum + empFailSum;
+        const empPercentVal = empTotal > 0 ? (empPassSum / empTotal) * 100 : 0;
+
+        if (totalAudits > 0) {
+          if (fails === 0) failFreeCountAgent++; else failCountAgent++;
+          if (empPercentVal >= 87.50) empathyMetCount++; else empathyBelowTargetAgent++;
+        }
+        auditDetailsList.push({
+          agentName: displayName,
+          totalAudits: totalAudits,
+          totalPass: passes,
+          totalFail: fails,
+          cePercent: cePercent,
+          empathyPass: empPassSum,
+          empathyFail: empFailSum,
+          empathyPassPercent: empTotal > 0 ? empPercentVal.toFixed(1) + '%' : '0.0%'
+        });
+      });
+
+      // Also include any audited calls whose agent wasn't matched in Alignment so no new audit rows disappear
+      const extraGroups = {};
+      filteredAudits.forEach((r, rIdx) => {
+        const k = r.id || r.callId || (rIdx + '_' + (r.ani || '') + '_' + (r.contactDate || ''));
+        if (matchedCallKeys.has(k)) return;
+        const rawName = String(r.agentName || r['Agent Name'] || r['Evaluatee Name'] || r.vdiId || r['VDI ID'] || '').trim();
+        if (!rawName) return;
+        const grpKey = normMatch(r.vdiId || r['VDI ID'] || rawName);
+        if (!extraGroups[grpKey]) extraGroups[grpKey] = { name: rawName, calls: [] };
+        extraGroups[grpKey].calls.push(r);
+      });
+      Object.values(extraGroups).forEach(g => {
+        const totalAudits = g.calls.length;
+        const passes = g.calls.filter(r => /pass/i.test(String(r.result || r['Pass or Fail'] || ''))).length;
+        const fails = g.calls.filter(r => /fail/i.test(String(r.result || r['Pass or Fail'] || ''))).length;
+        const ceFails = g.calls.filter(r => /1|yes|true|fail/i.test(String(r.criticalError || r['Critical Error'] || ''))).length;
+        let empPassSum = 0, empFailSum = 0;
+        g.calls.forEach(call => {
+          empPassSum += parseIntSafe(call.empPass !== undefined ? call.empPass : call['Total Emp Parameter Pass Count']);
+          empFailSum += parseIntSafe(call.empFail !== undefined ? call.empFail : call['Total Emp Parameter Fail Count']);
+        });
+        const empTotal = empPassSum + empFailSum;
+        const empPercentVal = empTotal > 0 ? (empPassSum / empTotal) * 100 : 0;
+        if (totalAudits > 0) {
+          if (fails === 0) failFreeCountAgent++; else failCountAgent++;
+          if (empPercentVal >= 87.50) empathyMetCount++; else empathyBelowTargetAgent++;
+        }
+        auditDetailsList.push({
+          agentName: g.name,
+          totalAudits: totalAudits,
+          totalPass: passes,
+          totalFail: fails,
+          cePercent: totalAudits > 0 ? ((ceFails / totalAudits) * 100).toFixed(1) + '%' : '0.0%',
+          empathyPass: empPassSum,
+          empathyFail: empFailSum,
+          empathyPassPercent: empTotal > 0 ? empPercentVal.toFixed(1) + '%' : '0.0%'
+        });
+      });
+
+      const tot = auditDetailsList.length || 1;
+      const pctOfTot = n => tot > 0 ? ((n / tot) * 100) : 0;
+      document.getElementById('auditSummaryKpis').innerHTML =
+        `${renderCardHtml("Fail Free", `${failFreeCountAgent} / ${tot}`, "100% Pass Agents", "Count", "delivered", "Pass", "text-success", pctOfTot(failFreeCountAgent))}` +
+        `${renderCardHtml("Fail Found", `${failCountAgent} / ${tot}`, "Agents with Fails", "Count", "missed", "Fail", "text-danger", pctOfTot(failCountAgent))}` +
+        `${renderCardHtml("Empathy Met", `${empathyMetCount} / ${tot}`, "Target >= 87.5%", "Count", "delivered", "Good", "text-success", pctOfTot(empathyMetCount))}` +
+        `${renderCardHtml("Empathy Below", `${empathyBelowTargetAgent} / ${tot}`, "Target < 87.5%", "Count", "warn", "Warning", "text-warning", pctOfTot(empathyBelowTargetAgent))}`;
+
+      document.getElementById('auditDetailsTable').innerHTML = auditDetailsList.length
+        ? auditDetailsList.map(a => {
+            const ceNum = parseFloat(String(a.cePercent).replace('%', ''));
+            return `<tr><td class="fw-bold text-start">${escHtml(a.agentName)}</td><td class="num">${a.totalAudits}</td><td class="num text-success">${a.totalPass}</td><td class="num text-danger">${a.totalFail}</td><td class="num ${isNaN(ceNum) || ceNum === 0 ? 'text-success' : 'text-danger'} fw-bold">${a.cePercent}</td><td class="num text-primary">${a.empathyPass}</td><td class="num text-danger">${a.empathyFail}</td><td class="num ${parseFloat(a.empathyPassPercent) >= 87.5 ? 'text-success' : 'text-danger'} fw-bold">${a.empathyPassPercent}</td></tr>`;
+          }).join('')
+        : `<tr><td colspan="8" class="empty-state-cell"><div class="empty-state-box"><i class="bi bi-inbox"></i><strong>No audit records found</strong><span>Try changing the Audit Party or Tenure filter.</span></div></td></tr>`;
       return;
     }
 
