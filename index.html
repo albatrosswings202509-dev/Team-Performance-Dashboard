@@ -2182,13 +2182,48 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
 
   function renderDashboardKpis() {
     if (!appData) return;
+    const normStr = s => String(s || '').replace(/\u00A0/g, ' ').trim();
+    const normKey = s => normStr(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const allCalls = (appData.sheets && (appData.sheets['Audited Call Details'] || appData.sheets['IB agent wise'])) || [];
+    const activeAgents = (appData.sheets && appData.sheets['Alignment']) || [];
+    const kpiAgents = (appData.sheets && appData.sheets['KPI']) || [];
+
     const agentSelect = document.getElementById('dashAgentFilter');
-    if (agentSelect && agentSelect.options.length <= 1) {
-      const allCalls = appData.sheets['Audited Call Details'] || [];
-      const agentNames = [...new Set(allCalls.map(c => c.agentName).filter(n => n && n !== 'N/A'))].sort();
-      agentNames.forEach(name => { agentSelect.appendChild(new Option(name, name)); });
+    if (agentSelect) {
+      const prevVal = agentSelect.value;
+      const namePool = new Map();
+      const addName = raw => {
+        const clean = normStr(raw);
+        if (!clean || /^n\/?a$/i.test(clean)) return;
+        const k = normKey(clean);
+        if (k && !namePool.has(k)) namePool.set(k, clean);
+      };
+      allCalls.forEach(c => addName(c.agentName || c['Agent Name'] || c['Evaluatee Name'] || c.name));
+      activeAgents.forEach(a => addName(a['Name'] || a['Agent Name'] || a.name));
+      kpiAgents.forEach(a => addName(a.name || a['Name'] || a['Agent Name']));
+
+      const sortedNames = Array.from(namePool.values()).sort((a, b) => a.localeCompare(b));
+      if (sortedNames.length > 0 && agentSelect.options.length - 1 !== sortedNames.length) {
+        while (agentSelect.options.length > 1) agentSelect.remove(1);
+        sortedNames.forEach(name => { agentSelect.appendChild(new Option(name, name)); });
+        if (prevVal) agentSelect.value = prevVal;
+      }
     }
-    const selectedAgent = (document.getElementById('dashAgentFilter')?.value || '').toLowerCase();
+
+    const selectedAgent = normKey(document.getElementById('dashAgentFilter')?.value || '');
+    const isAgentMatch = rec => {
+      if (!selectedAgent) return true;
+      const fields = [
+        rec.agentName, rec['Agent Name'], rec['Evaluatee Name'],
+        rec.name, rec['Name'],
+        rec.vdiId, rec['VDI ID'], rec['Evaluatee NT Login'], rec.ntLogin,
+        rec.id, rec.agentId, rec['ID'], rec['EID']
+      ];
+      return fields.some(val => {
+        const nk = normKey(val);
+        return nk && (nk === selectedAgent || nk.includes(selectedAgent) || selectedAgent.includes(nk));
+      });
+    };
     const selectedParty = (document.getElementById('dashAuditPartyFilter')?.value || '').toLowerCase();
     const tl = appData.tlSummary || {};
     renderBucketDistributionChart();
@@ -2240,7 +2275,7 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
     if (selectedAgent || selectedParty || currentTenureFilter !== 'all') {
       const allCalls = appData.sheets['Audited Call Details'] || [];
       const filteredCalls = allCalls.filter(c => {
-        const matchAgent = !selectedAgent || String(c.agentName).toLowerCase() === selectedAgent || String(c.vdiId).toLowerCase() === selectedAgent;
+        const matchAgent = isAgentMatch(c);
         const matchParty = !selectedParty || String(c.auditParty).toLowerCase().includes(selectedParty);
         return matchAgent && matchParty && matchesTenure(c);
       });
@@ -2251,14 +2286,14 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
       let empPassSum = 0, empFailSum = 0;
       filteredCalls.forEach(c => { empPassSum += parseInt(c.empPass) || 0; empFailSum += parseInt(c.empFail) || 0; });
       if (empPassSum === 0 && empFailSum === 0) {
-        const perfList = (appData.sheets['KPI'] || []).filter(matchesTenure); const relevantPerf = selectedAgent ? perfList.filter(a => String(a.name).toLowerCase() === selectedAgent || String(a.vdiId).toLowerCase() === selectedAgent) : perfList;
+        const perfList = (appData.sheets['KPI'] || []).filter(matchesTenure); const relevantPerf = selectedAgent ? perfList.filter(isAgentMatch) : perfList;
         relevantPerf.forEach(a => { empPassSum += parseInt(a.empathyPassSum) || 0; empFailSum += parseInt(a.empathyFailSum) || 0; });
       }
       empathyPercent = (empPassSum + empFailSum) > 0 ? ((empPassSum / (empPassSum + empFailSum)) * 100).toFixed(1) + '%' : '0.0%';
 
       // Also filter KPI metrics when specific agent or tenure is selected
       const kpiFiltered = (appData.sheets['KPI'] || []).filter(a => {
-        const matchA = !selectedAgent || String(a.name).toLowerCase() === selectedAgent || String(a.vdiId).toLowerCase() === selectedAgent;
+        const matchA = isAgentMatch(a);
         return matchA && matchesTenure(a);
       });
       if (selectedAgent && kpiFiltered.length === 1) {
@@ -2299,7 +2334,7 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
     // Compute Total Empathy Parameter, Pass & Fail counts dynamically from Audited Call Details or tlSummary
     let empPassTotal = 0, empFailTotal = 0;
     const allCallsForEmp = (appData.sheets['Audited Call Details'] || []).filter(c => {
-      const matchAgent = !selectedAgent || String(c.agentName).toLowerCase() === selectedAgent || String(c.vdiId).toLowerCase() === selectedAgent;
+      const matchAgent = isAgentMatch(c);
       const matchParty = !selectedParty || String(c.auditParty).toLowerCase().includes(selectedParty);
       return matchAgent && matchParty && matchesTenure(c);
     });
@@ -2313,7 +2348,7 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
     }
     if ((empPassTotal + empFailTotal) === 0) {
       const kpiSubset = (appData.sheets['KPI'] || []).filter(a => {
-        const matchA = !selectedAgent || String(a.name).toLowerCase() === selectedAgent || String(a.vdiId).toLowerCase() === selectedAgent;
+        const matchA = isAgentMatch(a);
         return matchA && matchesTenure(a);
       });
       kpiSubset.forEach(a => {
