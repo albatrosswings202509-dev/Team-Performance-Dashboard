@@ -2638,12 +2638,121 @@ footer { text-align: center; padding: 24px; font-size: 11.5px; color: var(--text
 
     if (tab === 'FCR, Quiz & SD') {
       const fcrSd = appData.sheets['FCR, Quiz & SD'] || { summary: {}, list: [] };
-      const fcrList = (fcrSd.list || []).filter(matchesTenure);
-      const tot = currentTenureFilter === 'all' ? (fcrSd.summary.totalAgents || fcrList.length) : fcrList.length;
-      const meet92 = currentTenureFilter === 'all' ? (fcrSd.summary.fcrMeet92Count || 0) : fcrList.filter(a => parseFloat(String(a.fcrPercent).replace('%','')) >= 92).length;
-      const withSd = currentTenureFilter === 'all' ? (fcrSd.summary.agentsWithSdCount || 0) : fcrList.filter(a => (parseFloat(a.serviceDeliveryCount) || 0) > 0).length;
-      document.getElementById('fcrSdKpis').innerHTML = `${renderCardHtml("FCR Target Meet", `${meet92} / ${tot}`, "Target >= 92%", "Count", "delivered", "Good", "text-success", tot ? (meet92/tot)*100 : 0)}${renderCardHtml("Service Delivery", `${withSd} / ${tot}`, "Agents with SD", "Count", "nokpi", "Info", "text-info", tot ? (withSd/tot)*100 : 0)}`;
-      document.getElementById('fcrSdTable').innerHTML = fcrList.map(a => { let isFcrGood = !isNaN(parseFloat(String(a.fcrPercent).replace('%',''))) && parseFloat(String(a.fcrPercent).replace('%','')) >= 92.0; return `<tr><td class="fw-bold text-start">${a.agentName}</td><td class="num">${a.vdiId}</td><td class="num ${isFcrGood ? 'text-success fw-bold' : 'text-danger fw-bold'}">${a.fcrPercent}</td><td class="num text-primary fw-bold">${a.quizScore || 'N/A'}</td><td class="num">${a.serviceDeliveryCount}</td></tr>`; }).join('');
+      const normKey = s => String(s || '').replace(/\u00A0/g, ' ').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const parseNumVal = v => {
+        if (v === null || v === undefined || v === '') return NaN;
+        if (typeof v === 'number') return isNaN(v) ? NaN : v;
+        const m = String(v).replace(/,/g, '').match(/-?[0-9]+(?:\.[0-9]+)?/);
+        return m ? parseFloat(m[0]) : NaN;
+      };
+
+      // Group duplicate entries for the same agent (same ID + Name, even across different TLs or blank TL)
+      // and combine their FCR total (weighted by call/case count if available, or summed/averaged).
+      const groupedMap = new Map();
+      (fcrSd.list || []).forEach(rec => {
+        const cleanName = String(rec.agentName || rec['Agent Name'] || rec.name || '').replace(/\u00A0/g, ' ').trim();
+        const cleanId = String(rec.vdiId || rec['VDI ID'] || rec.id || '').replace(/\u00A0/g, ' ').trim();
+        const key = `${normKey(cleanId)}||${normKey(cleanName)}` || normKey(cleanName) || normKey(cleanId);
+
+        const fcrNum = parseNumVal(rec.fcrPercent !== undefined ? rec.fcrPercent : rec.fcrPct);
+        const fcrCalls = parseNumVal(
+          rec.fcrTotalCalls !== undefined ? rec.fcrTotalCalls :
+          (rec.totalCalls !== undefined ? rec.totalCalls :
+          (rec.fcrCount !== undefined ? rec.fcrCount :
+          (rec.totalFcrCalls !== undefined ? rec.totalFcrCalls : rec.calls)))
+        );
+        const fcrSolved = parseNumVal(
+          rec.fcrSolved !== undefined ? rec.fcrSolved :
+          (rec.fcrPass !== undefined ? rec.fcrPass :
+          (rec.resolvedCalls !== undefined ? rec.resolvedCalls : rec.solved))
+        );
+        const quizNum = parseNumVal(rec.quizScore);
+        const sdNum = parseNumVal(rec.serviceDeliveryCount !== undefined ? rec.serviceDeliveryCount : rec.sdCount);
+
+        if (!groupedMap.has(key)) {
+          groupedMap.set(key, {
+            agentName: cleanName || 'N/A',
+            vdiId: cleanId || 'N/A',
+            tenure: rec.tenure || rec.Tenure || '',
+            id: rec.id || cleanId,
+            _fcrSum: 0,
+            _fcrCnt: 0,
+            _solvedSum: 0,
+            _callsSum: 0,
+            _hasCounts: false,
+            _quizSum: 0,
+            _quizCnt: 0,
+            _sdSum: 0,
+            _hasSd: false
+          });
+        }
+
+        const g = groupedMap.get(key);
+        if (!g.tenure && (rec.tenure || rec.Tenure)) g.tenure = rec.tenure || rec.Tenure;
+        if ((!g.vdiId || g.vdiId === 'N/A') && cleanId) g.vdiId = cleanId;
+
+        if (!isNaN(fcrCalls) && fcrCalls > 0) {
+          g._hasCounts = true;
+          g._callsSum += fcrCalls;
+          if (!isNaN(fcrSolved)) {
+            g._solvedSum += fcrSolved;
+          } else if (!isNaN(fcrNum)) {
+            g._solvedSum += (fcrNum / 100) * fcrCalls;
+          }
+        }
+        if (!isNaN(fcrNum)) {
+          g._fcrSum += fcrNum;
+          g._fcrCnt += 1;
+        }
+        if (!isNaN(quizNum)) {
+          g._quizSum += quizNum;
+          g._quizCnt += 1;
+        }
+        if (!isNaN(sdNum)) {
+          g._hasSd = true;
+          g._sdSum += sdNum;
+        }
+      });
+
+      const mergedList = Array.from(groupedMap.values()).map(g => {
+        let computedFcr = NaN;
+        if (g._hasCounts && g._callsSum > 0) {
+          computedFcr = (g._solvedSum / g._callsSum) * 100;
+        } else if (g._fcrCnt > 0) {
+          // Combine total FCR across duplicate entries (same ID + Name across different/blank TL)
+          computedFcr = g._fcrCnt === 2 ? (g._fcrSum / 2) : (g._fcrSum / g._fcrCnt);
+        }
+        const fcrDisplay = !isNaN(computedFcr) ? computedFcr.toFixed(1) + '%' : 'N/A';
+        const quizDisplay = g._quizCnt > 0 ? ((g._quizSum / g._quizCnt) % 1 === 0 ? (g._quizSum / g._quizCnt).toFixed(0) : (g._quizSum / g._quizCnt).toFixed(1)) : 'N/A';
+        const sdDisplay = g._hasSd ? g._sdSum : 0;
+        return {
+          agentName: g.agentName,
+          vdiId: g.vdiId,
+          tenure: g.tenure,
+          id: g.id,
+          fcrPercent: fcrDisplay,
+          fcrPct: fcrDisplay,
+          quizScore: quizDisplay,
+          serviceDeliveryCount: sdDisplay
+        };
+      });
+
+      const fcrList = mergedList.filter(matchesTenure);
+      const tot = fcrList.length;
+      const meet92 = fcrList.filter(a => {
+        const v = parseFloat(String(a.fcrPercent || '').replace('%', ''));
+        return !isNaN(v) && v >= 92;
+      }).length;
+      const withSd = fcrList.filter(a => (parseFloat(a.serviceDeliveryCount) || 0) > 0).length;
+
+      document.getElementById('fcrSdKpis').innerHTML =
+        `${renderCardHtml("FCR Target Meet", `${meet92} / ${tot}`, "Target >= 92%", "Count", "delivered", "Good", "text-success", tot ? (meet92/tot)*100 : 0)}` +
+        `${renderCardHtml("Service Delivery", `${withSd} / ${tot}`, "Agents with SD", "Count", "nokpi", "Info", "text-info", tot ? (withSd/tot)*100 : 0)}`;
+
+      document.getElementById('fcrSdTable').innerHTML = fcrList.map(a => {
+        const isFcrGood = !isNaN(parseFloat(String(a.fcrPercent).replace('%',''))) && parseFloat(String(a.fcrPercent).replace('%','')) >= 92.0;
+        return `<tr><td class="fw-bold text-start">${escHtml(a.agentName)}</td><td class="num">${escHtml(a.vdiId)}</td><td class="num ${isFcrGood ? 'text-success fw-bold' : 'text-danger fw-bold'}">${escHtml(a.fcrPercent)}</td><td class="num text-primary fw-bold">${escHtml(a.quizScore || 'N/A')}</td><td class="num">${escHtml(a.serviceDeliveryCount)}</td></tr>`;
+      }).join('');
       return;
     }
 
